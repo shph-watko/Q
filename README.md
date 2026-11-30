@@ -1,68 +1,54 @@
-# Q — TikTok LIVE Queue
+# Q — TikTok LIVE booking and queue system
 
-ระบบจองคิวดูดวงสำหรับ TikTok LIVE แบบ Web-only ใช้ Cloudflare Workers, D1, R2 และ Thunder Solution API
+## Included
+- `src/worker.ts`: Cloudflare Worker API, booking/payment verification, admin routes and R2 slip handling.
+- `src/ui.ts`: customer page, `/dashboard` admin interface and LIVE overlay.
+- `migrations/`: initial D1 schema and admin/operations additions.
+- `wrangler.toml`: Cloudflare Worker script ID `q` (ชื่อที่แสดงบนหน้าเว็บคือ `Q`), D1 and R2 bindings.
 
-## ข้อกำหนดธุรกิจ
-- ช่องทางรับคิว: เว็บไซต์เท่านั้น
-- การเรียงคิว: เวลายืนยันการชำระ (paid_at) จากเก่าไปใหม่
-- ป้ายคิวแสดง: หมายเลขคิว + TikTok username
-- ผู้ดูแล: ผู้ดำเนินรายการ 1 คน
-- บริการฟรี: สร้างคิวได้ทันทีโดยไม่ต้องชำระเงิน
-- บริการที่มีราคา: ต้องสร้าง PromptPay QR และตรวจสอบสลิปก่อนเข้าคิว
-- LIVE Session เป็นรอบการให้บริการแต่ละไลฟ์ และมีหน้า Overlay สำหรับ Browser Source
+## UI design
+Uses IBM Plex Sans Thai + Inter, SVG icons, and a centered custom modal. Palette is derived from the supplied reference: light yellow `#F7DD72`, golden yellow `#F5D13B`, peach `#F7D3A1`, light blue `#ADD6EC`, white, light grey, plus black text. It avoids the non-recommended purples, dark blues and darker greys. No TH Sarabun PSK, sticker emoji, or SweetAlert2.
 
-## เมนูแอดมิน
-- ภาพรวม (Dashboard)
-- รอบ LIVE
-- คิว LIVE และควบคุมคิว (เรียก / เริ่ม / เสร็จ / ข้าม / เรียกซ้ำ / พักคิว)
-- LIVE Overlay
-- จัดการบริการและราคา (รวมบริการฟรี)
-- รายการจอง
-- ตรวจสอบสลิป / ประวัติการชำระ
-- ลูกค้า
-- โปรโมชั่น / โค้ดส่วนลด
-- รายงาน
-- ตั้งค่าระบบ (PromptPay, Thunder และหน้าร้าน)
+## Routes
+- `/`: customer booking
+- `/dashboard`: admin login and management inside the same page
+- `/overlay/:sessionId`: LIVE overlay for OBS Browser Source
+- `/api/*`: public and authenticated admin APIs
 
-## เส้นทางหน้าเว็บ
-- / หน้าจองคิวลูกค้า
-- /dashboard หน้าแอดมิน (มีช่องกรอกรหัสในเส้นทางนี้เท่านั้น)
-- /overlay/:sessionId หน้าจอ Overlay สำหรับ OBS/Browser Source
-- /api/* API
+## Admin secret
+Set this through the Cloudflare CLI prompt; do not commit the value into files:
 
-## เข้าสู่ระบบแอดมิน
-ตั้งรหัสด้วย Cloudflare Worker Secret ไม่ฝังรหัสลง GitHub:
-
-~~~bash
+```bash
 npx wrangler secret put ADMIN_SECRET
-# ใส่ค่า: A7621028
+```
+
+Enter the requested admin password when prompted in the CLI. The value is intentionally not embedded in source/config files. Admin sessions use an HttpOnly, Secure, SameSite cookie and hashed tokens in D1.
+
+## Thunder
+Set the Thunder API key as a Worker secret:
+
+```bash
 npx wrangler secret put THUNDER_API_KEY
-~~~
+```
 
-เก็บรหัสแอดมินใน Cloudflare Worker Secret ชื่อ ADMIN_SECRET เท่านั้น ห้ามบันทึกค่า secret ลง repository
+Set PromptPay recipient number and shop settings inside `/dashboard` before enabling paid bookings. QR generation uses Thunder API v1; slip checking uses Thunder API v2. Slip uploads are limited to 4 MB and stored in private R2 keys; successful checks require duplicate and amount checks before ticket creation.
 
-## Thunder Solution
-- สร้าง PromptPay QR ผ่าน API v1 POST https://api.thunder.in.th/v1/qr/generate
-- ตรวจสลิปธนาคารผ่าน API v2 POST https://api.thunder.in.th/v2/verify/bank
-- ใช้การตรวจยอดและตรวจสลิปซ้ำก่อนเข้าคิว
-- ต้องตั้งค่า PromptPay เบอร์รับเงินในหน้า ตั้งค่าระบบ ก่อนเปิดรับชำระเงินจริง
-- API key ต้องอยู่ใน Worker Secret เท่านั้น
-
-## Cloudflare Resources
-- Worker: Q
-- D1: fortune_queue
-- R2: fortune-queue-assets
-
-## Migrations
-มี migration เริ่มต้น 0001_initial.sql และ migration เสริม 0002_admin_and_operations.sql
-
-~~~bash
-# Current remote database schema is already provisioned; do not re-run non-idempotent ALTER migrations.
+## Deploy
+```bash
 npx wrangler deploy
-~~~
+```
 
-## Security
-- Admin session เป็น HttpOnly/Secure/SameSite cookie และ hash token ก่อนเก็บใน D1
-- รูปสลิปเก็บใน R2 ด้วย object key แบบ private; อ่านได้ผ่าน API ที่ต้องเป็นแอดมินเท่านั้น
-- ราคาและชื่อบริการถูก snapshot ไว้ใน booking
-- ไม่บันทึกรหัสผ่านหรือ Thunder API key ลง repository
+The existing Cloudflare account already has Worker bindings configured in `wrangler.toml`, D1 `fortune_queue`, and R2 `fortune-queue-assets`. The D1 schema was already applied to the existing remote database while setting up this project. Do not blindly re-run the existing migrations against that already-provisioned database: the `ALTER TABLE` statements are not idempotent. For a brand-new database, apply migrations in numerical order once.
+
+## Operational rules
+- Web-only booking.
+- Queue sorted by payment-confirmed time (`paid_at`), with sequence as tie-breaker.
+- Ticket number and TikTok username are displayed.
+- Single operator workflow.
+- Free services create a queue ticket immediately; paid services are queued only after Thunder slip verification.
+
+## Production checklist
+- `ADMIN_SECRET` is provisioned in Cloudflare Worker Secrets; set `THUNDER_API_KEY` after obtaining a Thunder developer API key.
+- Configure PromptPay recipient and shop settings in `/dashboard`.
+- Run a real paid test and a duplicate-slip test before accepting customers.
+- A basic output-escaping layer is applied to API data before HTML rendering. Add production rate limiting / anti-bot controls before opening to the public.
