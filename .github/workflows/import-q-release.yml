@@ -1,0 +1,31 @@
+name: Import Q release source
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Q-source-bundle.zip.b64"
+permissions:
+  contents: write
+jobs:
+  unpack-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Extract source bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode Q-source-bundle.zip.b64 > /tmp/q-source-bundle.zip
+          mkdir -p /tmp/q-release
+          unzip -q /tmp/q-source-bundle.zip -d /tmp/q-release
+          cp -R /tmp/q-release/Q-release/. .
+          rm -f Q-source-bundle.zip.b64
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md wrangler.toml src migrations
+          if ! git diff --cached --quiet; then
+            git commit -m "Add complete Q application source"
+            git push
+          fi
