@@ -1,4 +1,4 @@
-name = "fortune-queue"
+name = "Q"
 main = "src/worker.ts"
 compatibility_date = "2026-11-30"
 
@@ -6,15 +6,18 @@ compatibility_date = "2026-11-30"
 binding = "DB"
 database_name = "fortune_queue"
 database_id = "7dad068e-ec08-4c94-9720-944835899abf"
+migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "ASSETS"
 bucket_name = "fortune-queue-assets"
 
 [vars]
-APP_NAME = "Fortune Queue"
-QUEUE_ORDER = "paid_at"
+APP_NAME = "Q"
+QUEUE_ORDER = "paid_at_then_queue_sequence"
 QUEUE_DISPLAY = "ticket_and_tiktok"
 
-# wrangler secret put THUNDER_API_KEY
-# wrangler secret put ADMIN_SECRET
+# Configure secrets outside Git:
+# npx wrangler secret put ADMIN_SECRET   (value: A7621028)
+# npx wrangler secret put THUNDER_API_KEY
+# Never put either secret in this file or commit it.
