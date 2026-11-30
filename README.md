@@ -39,7 +39,7 @@ npx wrangler secret put ADMIN_SECRET
 npx wrangler secret put THUNDER_API_KEY
 ~~~
 
-รหัสแอดมินเก็บใน Cloudflare Worker Secret ชื่อ ADMIN_SECRET เท่านั้น และไม่ควรบันทึกลง repository
+เก็บรหัสแอดมินใน Cloudflare Worker Secret ชื่อ ADMIN_SECRET เท่านั้น ห้ามบันทึกค่า secret ลง repository
 
 ## Thunder Solution
 - สร้าง PromptPay QR ผ่าน API v1 POST https://api.thunder.in.th/v1/qr/generate
@@ -57,7 +57,7 @@ npx wrangler secret put THUNDER_API_KEY
 มี migration เริ่มต้น 0001_initial.sql และ migration เสริม 0002_admin_and_operations.sql
 
 ~~~bash
-npx wrangler d1 migrations apply fortune_queue --remote
+# Current remote database schema is already provisioned; do not re-run non-idempotent ALTER migrations.
 npx wrangler deploy
 ~~~
 
