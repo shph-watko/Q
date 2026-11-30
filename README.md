@@ -9,6 +9,10 @@
 ## UI design
 Uses IBM Plex Sans Thai + Inter, SVG icons, and a centered custom modal. Palette is derived from the supplied reference: light yellow `#F7DD72`, golden yellow `#F5D13B`, peach `#F7D3A1`, light blue `#ADD6EC`, white, light grey, plus black text. It avoids the non-recommended purples, dark blues and darker greys. No TH Sarabun PSK, sticker emoji, or SweetAlert2.
 
+## Production URL
+
+Cloudflare Workers.dev is enabled for Worker `q`. The expected public URL is `https://q.hr-phonixcenter.workers.dev` (root booking page), with admin at `/dashboard` and overlay at `/overlay/:sessionId`.
+
 ## Routes
 - `/`: customer booking
 - `/dashboard`: admin login and management inside the same page
@@ -48,7 +52,7 @@ The existing Cloudflare account already has Worker bindings configured in `wrang
 - Free services create a queue ticket immediately; paid services are queued only after Thunder slip verification.
 
 ## Production checklist
-- `ADMIN_SECRET` is provisioned in Cloudflare Worker Secrets; set `THUNDER_API_KEY` after obtaining a Thunder developer API key.
-- Configure PromptPay recipient and shop settings in `/dashboard`.
+- Before admin use, set `ADMIN_SECRET` in Cloudflare Worker Secrets. Set `THUNDER_API_KEY` after obtaining a Thunder developer API key. Neither secret is currently present in the Worker until configured.
+- After admin login is configured, set the PromptPay recipient and shop settings in `/dashboard`.
 - Run a real paid test and a duplicate-slip test before accepting customers.
 - A basic output-escaping layer is applied to API data before HTML rendering. Add production rate limiting / anti-bot controls before opening to the public.
