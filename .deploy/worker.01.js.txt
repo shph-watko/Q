@@ -1,0 +1,130 @@
+const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers });
+const uid = (p) => p + "_" + crypto.randomUUID().replaceAll("-", "");
+const now = () => new Date().toISOString();
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const amount = (satang) => (Number(satang || 0) / 100).toLocaleString("th-TH", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const secretHash = async (s) => {
+    const data = new TextEncoder().encode(s);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+};
+const safeEqual = (a, b) => {
+    let diff = a.length ^ b.length;
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++)
+        diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+    return diff === 0;
+};
+const cookie = (request, key) => {
+    const raw = request.headers.get("Cookie") || "";
+    const found = raw.split(";").map(x => x.trim()).find(x => x.startsWith(key + "="));
+    return found ? decodeURIComponent(found.slice(key.length + 1)) : "";
+};
+const setCookie = (token, request) => "q_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200";
+const clearCookie = "q_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0";
+async function isAdmin(request, env) {
+    const token = cookie(request, "q_session");
+    if (!token)
+        return false;
+    const hash = await secretHash(token);
+    const row = await env.DB.prepare("SELECT id FROM admin_sessions WHERE token_hash=? AND expires_at>?").bind(hash, now()).first();
+    if (!row)
+        return false;
+    await env.DB.prepare("UPDATE admin_sessions SET last_seen_at=? WHERE id=?").bind(now(), row.id).run();
+    return true;
+}
+async function setting(env, key, fallback = "") {
+    const row = await env.DB.prepare("SELECT setting_value FROM app_settings WHERE setting_key=?").bind(key).first();
+    return row?.setting_value ?? fallback;
+}
+async function createTicket(env, booking, customer) {
+    const counter = await env.DB.prepare("UPDATE live_sessions SET queue_counter=queue_counter+1 WHERE id=? RETURNING queue_counter").bind(booking.live_session_id).first();
+    if (!counter)
+        throw new Error("ไม่พบรอบ LIVE");
+    const sequence = counter.queue_counter;
+    const ticketNo = "Q" + String(sequence).padStart(3, "0");
+    const ticketId = uid("qt");
+    await env.DB.batch([
+        env.DB.prepare("INSERT INTO queue_tickets(id,booking_id,live_session_id,ticket_no,queue_sequence,status) VALUES(?,?,?,?,?,'WAITING')").bind(ticketId, booking.id, booking.live_session_id, ticketNo, sequence),
+        env.DB.prepare("INSERT INTO queue_events(id,queue_ticket_id,event_type,actor) VALUES(?,?,?,'system')").bind(uid("evt"), ticketId, "CREATED")
+    ]);
+    return { id: ticketId, ticket_no: ticketNo, queue_sequence: sequence, tiktok_username: customer.tiktok_username };
+}
+import { customerPage, dashboardPage, overlayPage } from "./ui.js";
+async function verifySlip(env, payment, file) {
+    if (!env.THUNDER_API_KEY)
+        throw new Error("ยังไม่ได้ตั้งค่า THUNDER_API_KEY");
+    const form = new FormData();
+    form.append("image", file, file.name || "slip");
+    form.append("checkDuplicate", "true");
+    form.append("matchAmount", String(payment.amount_satang / 100));
+    const response = await fetch("https://api.thunder.in.th/v2/verify/bank", { method: "POST", headers: { Authorization: "Bearer " + env.THUNDER_API_KEY }, body: form });
+    const data = await response.json();
+    if (!response.ok || data.success === false)
+        throw new Error(data.message || "Thunder ตรวจสอบสลิปไม่สำเร็จ");
+    const result = data.data || data;
+    const duplicate = result.isDuplicate === true;
+    const matched = result.isAmountMatched === true || Number(result.amountInSlip) === payment.amount_satang / 100 || Number(result.rawSlip?.amount?.amount) === payment.amount_satang / 100;
+    return { valid: !duplicate && matched, duplicate, matched, result, raw: data };
+}
+async function checkStoredSlip(env, payment) {
+    if (!payment.slip_object_key)
+        throw new Error("ไม่พบไฟล์สลิป");
+    const object = await env.ASSETS.get(payment.slip_object_key);
+    if (!object)
+        throw new Error("ไม่พบไฟล์สลิปใน R2");
+    const blob = new File([await object.arrayBuffer()], "slip." + (object.httpMetadata?.contentType === "image/png" ? "png" : "jpg"), { type: object.httpMetadata?.contentType || "image/jpeg" });
+    const v = await verifySlip(env, payment, blob);
+    return v;
+}
+async function finalizePayment(env, payment, result) {
+    const booking = await env.DB.prepare("SELECT * FROM bookings WHERE id=?").bind(payment.booking_id).first();
+    if (!booking)
+        throw new Error("ไม่พบรายการจอง");
+    const customer = await env.DB.prepare("SELECT * FROM customers WHERE id=?").bind(booking.customer_id).first();
+    if (!customer)
+        throw new Error("ไม่พบข้อมูลลูกค้า");
+    const ref = result.result?.rawSlip?.transRef || result.result?.raw?.transRef || result.raw?.data?.rawSlip?.transRef || result.raw?.data?.transRef || result.raw?.transRef || null;
+    await env.DB.prepare("UPDATE payments SET status='PAID',paid_at=?,verified_at=?,provider_reference=COALESCE(?,provider_reference),verification_result_json=? WHERE id=?").bind(now(), now(), ref, JSON.stringify(result.raw), payment.id).run();
+    await env.DB.prepare("UPDATE bookings SET status='PAID',paid_at=?,updated_at=? WHERE id=?").bind(now(), now(), booking.id).run();
+    const existing = await env.DB.prepare("SELECT id,ticket_no FROM queue_tickets WHERE booking_id=?").bind(booking.id).first();
+    if (existing)
+        return { ticket_no: existing.ticket_no };
+    const ticket = await createTicket(env, booking, customer);
+    return ticket;
+}
+async function handle(request, env) {
+    const url = new URL(request.url), path = url.pathname, method = request.method;
+    if (method === "GET" && path === "/")
+        return new Response(customerPage(), { headers: { "content-type": "text/html; charset=utf-8" } });
+    if (method === "GET" && path === "/dashboard")
+        return new Response(dashboardPage(), { headers: { "content-type": "text/html; charset=utf-8" } });
+    if (method === "GET" && path.startsWith("/overlay/"))
+        return new Response(overlayPage(path.split("/")[2] || ""), { headers: { "content-type": "text/html; charset=utf-8" } });
+    if (method === "GET" && path === "/api/services") {
+        const rows = await env.DB.prepare("SELECT id,name,description,price_satang,duration_minutes,is_free FROM services WHERE is_active=1 ORDER BY name").all();
+        return json({ services: rows.results });
+    }
+    if (method === "GET" && path === "/api/sessions/open") {
+        const rows = await env.DB.prepare("SELECT id,title,tiktok_handle,starts_at,status FROM live_sessions WHERE status IN ('OPEN','LIVE') AND (booking_closes_at IS NULL OR booking_closes_at>?) ORDER BY starts_at").bind(now()).all();
+        return json({ sessions: rows.results });
+    }
+    if (method === "GET" && path.startsWith("/api/overlay/")) {
+        const sid = path.split("/").pop() || "";
+        const current = await env.DB.prepare("SELECT q.ticket_no,q.status,c.tiktok_username FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id WHERE q.live_session_id=? AND q.status IN ('CALLED','IN_PROGRESS') ORDER BY q.called_at DESC LIMIT 1").bind(sid).first();
+        const waiting = await env.DB.prepare("SELECT q.ticket_no,c.tiktok_username FROM queue_tickets q JOIN bookings b ON b.id=q.booking_id JOIN customers c ON c.id=b.customer_id WHERE q.live_session_id=? AND q.status='WAITING' ORDER BY b.paid_at,q.queue_sequence LIMIT 5").bind(sid).all();
+        return json({ current, waiting: waiting.results });
+    }
+    if (method === "GET" && path === "/api/bookings/status") {
+        const no = url.searchParams.get("booking_no") || "";
+        const row = await env.DB.prepare("SELECT b.booking_no,b.status,b.service_name_snapshot,b.price_satang,c.tiktok_username,q.ticket_no FROM bookings b JOIN customers c ON c.id=b.customer_id LEFT JOIN queue_tickets q ON q.booking_id=b.id WHERE b.booking_no=?").bind(no).first();
+        return row ? json(row) : json({ error: "ไม่พบเลขที่จอง" }, 404);
+    }
+    if (method === "POST" && path === "/api/bookings") {
+        const body = (await request.json());
+        if (!body.live_session_id || !body.service_id || !body.tiktok_username || !body.display_name || !body.question)
+            return json({ error: "กรุณากรอกข้อมูลให้ครบ" }, 400);
+        const service = await env.DB.prepare("SELECT * FROM services WHERE id=? AND is_active=1").bind(body.service_id).first();
+        if (!service)
+            return j
