@@ -39,7 +39,7 @@ npx wrangler secret put ADMIN_SECRET
 npx wrangler secret put THUNDER_API_KEY
 ~~~
 
-รหัสแอดมินที่กำหนดไว้คือ A7621028 และ Worker จะอ่านจาก ADMIN_SECRET เท่านั้น
+รหัสแอดมินเก็บใน Cloudflare Worker Secret ชื่อ ADMIN_SECRET เท่านั้น และไม่ควรบันทึกลง repository
 
 ## Thunder Solution
 - สร้าง PromptPay QR ผ่าน API v1 POST https://api.thunder.in.th/v1/qr/generate
