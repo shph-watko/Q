@@ -18,6 +18,6 @@ QUEUE_ORDER = "paid_at_then_queue_sequence"
 QUEUE_DISPLAY = "ticket_and_tiktok"
 
 # Configure secrets outside Git:
-# npx wrangler secret put ADMIN_SECRET   (value: A7621028)
+# npx wrangler secret put ADMIN_SECRET  
 # npx wrangler secret put THUNDER_API_KEY
 # Never put either secret in this file or commit it.
